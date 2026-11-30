@@ -10,6 +10,60 @@ function makeSlug(title) {
         .replace(/^-+|-+$/g, '');
 }
 
+const PRIMARY_GENRES = [
+    'Action',
+    'Adventure',
+    'Boys Love',
+    'Comedy',
+    'Demons',
+    'Drama',
+    'Ecchi',
+    'Fantasy',
+    'Girls Love',
+    'Harem',
+    'Historical',
+    'Horror',
+    'Isekai',
+    'Josei',
+    'Magic',
+    'Martial Arts',
+    'Mecha',
+    'Mystery',
+    'Psychological',
+    'Romance',
+    'School',
+    'Sci-Fi',
+    'Seinen',
+    'Shoujo',
+    'Shounen'
+];
+
+// Merge the primary genre dropdown value with the free-text genres field,
+// trimming blanks and removing case-insensitive duplicates.
+function mergeGenres(primaryGenre, genresRaw) {
+    const merged = [];
+    const seen = new Set();
+
+    const add = (value) => {
+        const label = String(value || '').trim();
+        if (!label) return;
+
+        const key = label.toLowerCase();
+        if (seen.has(key)) return;
+
+        seen.add(key);
+        merged.push(label);
+    };
+
+    add(primaryGenre);
+
+    String(genresRaw || '')
+        .split(',')
+        .forEach(add);
+
+    return merged;
+}
+
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
@@ -35,7 +89,19 @@ const commands = [
             .addChoices({ name: 'Manga', value: 'Manga' }, { name: 'Manhwa', value: 'Manhwa' }))
         .addStringOption(opt => opt.setName('status').setDescription('Ongoing or Completed').setRequired(true)
             .addChoices({ name: 'Ongoing', value: 'Ongoing' }, { name: 'Completed', value: 'Completed' }))
-        .addStringOption(opt => opt.setName('genres').setDescription('Comma-separated genres (e.g. Action, Romance, Fantasy)').setRequired(false))
+        .addStringOption(opt => opt.setName('genres').setDescription('Extra comma-separated genres (e.g. Slice of Life, Supernatural)').setRequired(false))
+        .addStringOption(opt => {
+            const option = opt
+                .setName('primary_genre')
+                .setDescription('Main genre for this series')
+                .setRequired(false);
+
+            PRIMARY_GENRES.forEach(genre => {
+                option.addChoices({ name: genre, value: genre });
+            });
+
+            return option;
+        })
         .addStringOption(opt => opt.setName('synopsis').setDescription('Short story summary').setRequired(false))
         .addBooleanOption(opt => opt.setName('nsfw').setDescription('Mark this series as 18+?').setRequired(false)),
 
@@ -124,14 +190,12 @@ client.on('interactionCreate', async interaction => {
             const cover = interaction.options.getString('cover');
             const type = interaction.options.getString('type');
             const status = interaction.options.getString('status');
+            const primaryGenre = interaction.options.getString('primary_genre') || '';
             const genresRaw = interaction.options.getString('genres') || '';
             const synopsis = interaction.options.getString('synopsis') || 'No synopsis added yet.';
             const is18Plus = interaction.options.getBoolean('nsfw') || false;
 
-            const genres = genresRaw
-                .split(',')
-                .map(g => g.trim())
-                .filter(Boolean);
+            const genres = mergeGenres(primaryGenre, genresRaw);
 
             const reply = await updateCatalogInGitHub((catalog) => {
                 if (catalog.some(s => s.title.toLowerCase() === title.toLowerCase())) {
