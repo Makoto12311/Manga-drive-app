@@ -42,11 +42,10 @@ const commands = [
     // 2. ADD CHAPTER TO EXISTING SERIES
     new SlashCommandBuilder()
         .setName('addchapter')
-        .setDescription('Adds a new chapter (online pages and/or download link) to an existing series.')
+        .setDescription('Adds a new chapter of page images to an existing series.')
         .addStringOption(opt => opt.setName('series_title').setDescription('Exact title of the series').setRequired(true))
         .addStringOption(opt => opt.setName('chapter_title').setDescription('e.g. Chapter 1 - The Beginning').setRequired(true))
-        .addStringOption(opt => opt.setName('pages').setDescription('Comma-separated direct image links for online reader').setRequired(false))
-        .addStringOption(opt => opt.setName('download_url').setDescription('Optional CBZ/PDF/Archive download link').setRequired(false)),
+        .addStringOption(opt => opt.setName('pages').setDescription('Comma-separated direct image links for online reader').setRequired(true)),
 
     // 3. EDIT EXISTING SERIES
     new SlashCommandBuilder()
@@ -159,15 +158,14 @@ client.on('interactionCreate', async interaction => {
             const seriesTitle = interaction.options.getString('series_title');
             const chapterTitle = interaction.options.getString('chapter_title');
             const pagesRaw = interaction.options.getString('pages') || '';
-            const downloadUrl = interaction.options.getString('download_url') || '';
 
             const pages = pagesRaw
                 .split(',')
                 .map(p => p.trim())
                 .filter(Boolean);
 
-            if (!pages.length && !downloadUrl) {
-                return interaction.editReply('❌ Please provide either `pages` (comma-separated image links) or a `download_url`.');
+            if (!pages.length) {
+                return interaction.editReply('❌ Please provide at least one direct image link in `pages`.');
             }
 
             const reply = await updateCatalogInGitHub((catalog) => {
@@ -177,13 +175,10 @@ client.on('interactionCreate', async interaction => {
                 series.chapters = series.chapters || [];
                 series.chapters.push({
                     title: chapterTitle,
-                    downloadUrl,
                     pages
                 });
 
-                const pageInfo = pages.length
-                    ? `${pages.length} page${pages.length === 1 ? '' : 's'}`
-                    : 'download only';
+                const pageInfo = `${pages.length} page${pages.length === 1 ? '' : 's'}`;
                 return `📖 **Chapter Added!** **${chapterTitle}** (${pageInfo}) added to **${series.title}**.`;
             }, `🤖 Bot Added Chapter: ${seriesTitle} - ${chapterTitle}`);
 
