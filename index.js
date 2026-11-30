@@ -1,4 +1,4 @@
-const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder } = require('discord.js');
+const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { Octokit } = require("@octokit/rest");
 const http = require('http');
 
@@ -70,6 +70,8 @@ const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 const REPO_OWNER = 'Makoto12311';
 const REPO_NAME = 'Manga-drive';
 const GUILD_ID = process.env.GUILD_ID || 'YOUR_MANGA_SERVER_ID_HERE';
+const ANNOUNCE_CHANNEL_ID = process.env.ANNOUNCE_CHANNEL_ID;
+const SITE_URL = 'https://mangadrive.vercel.app/?series=';
 
 if (!process.env.GUILD_ID) {
     console.warn('⚠️  GUILD_ID is not set — slash commands will not register. Set the GUILD_ID environment variable to your Discord server ID.');
@@ -180,6 +182,46 @@ async function updateCatalogInGitHub(mutatorFn, commitMessage) {
     return resultMessage;
 }
 
+// Posts a release announcement embed to ANNOUNCE_CHANNEL_ID (if configured).
+// Never throws, so a failed announcement can't break a successful command.
+async function announceRelease({ series, chapterTitle = null }) {
+    if (!ANNOUNCE_CHANNEL_ID) return;
+
+    try {
+        const channel = await client.channels.fetch(ANNOUNCE_CHANNEL_ID);
+
+        if (!channel || !channel.isTextBased() || typeof channel.send !== 'function') {
+            console.warn('⚠️  ANNOUNCE_CHANNEL_ID does not point to a sendable text channel — skipping announcement.');
+            return;
+        }
+
+        const link = `${SITE_URL}${series.id}`;
+        const fields = [
+            { name: 'Series', value: series.title, inline: true },
+            { name: 'Type', value: series.type || 'Unknown', inline: true }
+        ];
+
+        if (chapterTitle) {
+            fields.push({ name: 'Chapter', value: chapterTitle, inline: true });
+        }
+
+        fields.push({ name: 'Read Now', value: `[Open on Manga-Drive](${link})` });
+
+        const embed = new EmbedBuilder()
+            .setColor(chapterTitle ? 0x5865F2 : 0x57F287)
+            .setTitle(chapterTitle ? `📖 New Chapter: ${chapterTitle}` : `📚 New Series: ${series.title}`)
+            .setURL(link)
+            .setDescription(`**${series.title}**`)
+            .addFields(...fields);
+
+        if (series.cover) embed.setThumbnail(series.cover);
+
+        await channel.send({ embeds: [embed] });
+    } catch (error) {
+        console.error('Release announcement failed:', error);
+    }
+}
+
 client.on('interactionCreate', async interaction => {
     if (!interaction.isChatInputCommand()) return;
     await interaction.deferReply();
@@ -197,11 +239,13 @@ client.on('interactionCreate', async interaction => {
 
             const genres = mergeGenres(primaryGenre, genresRaw);
 
+            let announcement = null;
+
             const reply = await updateCatalogInGitHub((catalog) => {
                 if (catalog.some(s => s.title.toLowerCase() === title.toLowerCase())) {
                     throw new Error(`Series "${title}" already exists!`);
                 }
-                catalog.unshift({
+                const newSeries = {
                     id: makeSlug(title),
                     title,
                     type,
@@ -211,11 +255,14 @@ client.on('interactionCreate', async interaction => {
                     cover,
                     synopsis,
                     chapters: []
-                });
+                };
+                catalog.unshift(newSeries);
+                announcement = { series: newSeries };
                 return `✅ **Added Series:** **${title}** (${type} · ${status}) is now live on Manga-Drive!`;
             }, `🤖 Bot Added Series: ${title}`);
 
             await interaction.editReply(reply);
+            if (announcement) await announceRelease(announcement);
         }
 
         if (interaction.commandName === 'addchapter') {
@@ -232,6 +279,8 @@ client.on('interactionCreate', async interaction => {
                 return interaction.editReply('❌ Please provide at least one direct image link in `pages`.');
             }
 
+            let announcement = null;
+
             const reply = await updateCatalogInGitHub((catalog) => {
                 const series = catalog.find(s => s.title.toLowerCase() === seriesTitle.toLowerCase());
                 if (!series) throw new Error(`Could not find any series named "${seriesTitle}".`);
@@ -242,11 +291,14 @@ client.on('interactionCreate', async interaction => {
                     pages
                 });
 
+                announcement = { series, chapterTitle };
+
                 const pageInfo = `${pages.length} page${pages.length === 1 ? '' : 's'}`;
                 return `📖 **Chapter Added!** **${chapterTitle}** (${pageInfo}) added to **${series.title}**.`;
             }, `🤖 Bot Added Chapter: ${seriesTitle} - ${chapterTitle}`);
 
             await interaction.editReply(reply);
+            if (announcement) await announceRelease(announcement);
         }
 
         if (interaction.commandName === 'editseries') {
@@ -296,13 +348,13 @@ client.on('interactionCreate', async interaction => {
     }
 });
 
+const PORT = Number(process.env.PORT) || 3000;
+
 http.createServer((req, res) => {
-    const body = JSON.stringify({ status: 'ok' });
-    res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body)
-    });
-    res.end(body);
-}).listen(process.env.PORT || 3000);
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('OK');
+}).listen(PORT, () => {
+    console.log(`Health-check server listening on port ${PORT}`);
+});
 
 client.login(DISCORD_TOKEN);
